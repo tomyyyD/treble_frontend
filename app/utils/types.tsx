@@ -3,6 +3,7 @@ type PlayerResponse = {
   status: "found";
   opponentId: string;
   matchId: number;
+  playerNumber: number;
 }
 
 type WaitingResponse = {
@@ -24,16 +25,35 @@ type ErrorResponse = {
 type QuestionResponse = {
   status: "question";
   question: string;
+  turn: number;
+}
+
+export type OpponentResponse = {
+  status: "opponent_answer",
 }
 
 export type MatchResponse = 
   PlayerResponse 
   | WaitingResponse 
   | ErrorResponse 
-  | QuestionResponse;
+  | QuestionResponse
+  | OpponentResponse;
 
 export type ReadyMessage = {
   type: "ready",
+  matchId: number,
+  playerId: string,
+}
+
+export type AnswerResponse = {
+  type: "answer",
+  matchId: number,
+  playerId: string,
+  songTitle: string,
+}
+
+export type TimeoutResponse = {
+  type: "timeout",
   matchId: number,
   playerId: string,
 }

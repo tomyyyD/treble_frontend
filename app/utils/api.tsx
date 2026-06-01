@@ -10,7 +10,12 @@ export const FetchGame = async (id: number): Promise<MatchResponse> => {
     return data as MatchResponse;
 }
 
-export const CreateSocket = (id: string) => {
-    const socket = new WebSocket(`ws://localhost:3001/gamesocket/${id}`);
-    return socket;
+export const CreateSocket = (id: string): WebSocket | null => {
+    try {
+        const socket = new WebSocket(`ws://localhost:3001/gamesocket/${id}`);
+        return socket;
+    } catch (err) {
+        console.error(err);
+        return null
+    }
 }

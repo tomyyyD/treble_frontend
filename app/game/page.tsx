@@ -1,28 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-// Assuming getMatchData and MatchResponse are imported here
 import { CreateSocket } from "../utils/api";
 import { getOrCreatePlayerId } from "../utils/storage";
-import { JoinMessage, MatchResponse, ReadyMessage } from "../utils/types";
+import { AnswerResponse, JoinMessage, MatchResponse, ReadyMessage, TimeoutResponse } from "../utils/types";
+import Countdown from "./countdown";
 
 export default function Game() {
-  const [matchData, setMatchData] = useState<MatchResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [question, setQuestion] = useState("");
-  const [countdown, setCountdown] = useState(10);
   const [error, setError] = useState<number | null>(null);
+  
+  const [matchData, setMatchData] = useState<MatchResponse | null>(null);
+  const [matchId, setMatchId] = useState<number | null>(null);
+  const [playerNumber, setPlayerNumber] = useState<number | null>(null);
+  const [turnNumber, setTurnNumber] = useState<number | null>(null);
+  
+  const [question, setQuestion] = useState("");
+  const [answerList, setAnswerList] = useState<string[]>([]);
+  const [isTimeout, setIsTimeout] = useState(false);
+  
   const socketRef = useRef<WebSocket | null>(null);
-  const countdownIntervalRef = useRef<number | null>(null);
   const readySentRef = useRef(false);
-
-  useEffect(() => {
-    return () => {
-      if (countdownIntervalRef.current !== null) {
-        window.clearInterval(countdownIntervalRef.current);
-      }
-    };
-  }, []);
 
   const playerId = getOrCreatePlayerId();
 
@@ -44,36 +42,21 @@ export default function Game() {
   const SocketMessageHandler = (ev: MessageEvent) => {
     try {
       const data = JSON.parse(ev.data as string) as MatchResponse;
-      console.log(data);
       setError(null);
       if (data.status == "found") {
-        console.log(`found game`);
         setMatchData(data);
+        setMatchId(data.matchId);
         setIsLoading(false);
+        setPlayerNumber(data.playerNumber);
+        setAnswerList([]);
+        setTurnNumber(0);
         readySentRef.current = false;
       } else if (data.status === "waiting") {
         setMatchData(data);
       } else if (data.status === "question") {
-        if (countdownIntervalRef.current !== null) {
-          window.clearInterval(countdownIntervalRef.current);
-        }
-
-        setCountdown(10);
         setQuestion(data.question);
-
-        countdownIntervalRef.current = window.setInterval(() => {
-          setCountdown((currentCountdown) => {
-            if (currentCountdown <= 1) {
-              if (countdownIntervalRef.current !== null) {
-                window.clearInterval(countdownIntervalRef.current);
-                countdownIntervalRef.current = null;
-              }
-              return 0;
-            }
-
-            return currentCountdown - 1;
-          });
-        }, 1000);
+        setAnswerList((prev_list) => [...prev_list, data.question]);
+        setTurnNumber(data.turn);
       } else if (data.status === "error") {
         setError(data.code)
         setIsLoading(false);
@@ -83,10 +66,17 @@ export default function Game() {
     }
   }
 
+  const isPlayersTurn = () => {
+    return turnNumber != null && turnNumber % 2 == playerNumber;
+  }
+
   const FindGame = async (playerId: string) => {
     setIsLoading(true);
     setMatchData(null);
     setError(null);
+    setQuestion("");
+    setIsTimeout(false);
+    setAnswerList([]);
 
     try {
       // create websocket
@@ -94,6 +84,11 @@ export default function Game() {
         socketRef.current?.close();
       }
       const socket = CreateSocket(playerId);
+      console.log("running");
+      if (socket === null) {
+        setError(0);
+        return;
+      }
       socketRef.current = socket;
       socket.onmessage = SocketMessageHandler;
       
@@ -106,6 +101,10 @@ export default function Game() {
         socket.send(JSON.stringify(cxn_message));
       }
 
+      socket.onerror = () => {
+        setError(0);
+      }
+
       socket.onclose = () => {
         setMatchData(null);
         setIsLoading(false);
@@ -114,6 +113,35 @@ export default function Game() {
       console.error("Error finding game:", error);
     }
   }
+
+  const SubmitAnswer = async () => {
+    if (matchId == null) {
+      return;
+    }
+    const message: AnswerResponse = {
+      type: "answer",
+      matchId: matchId,
+      playerId: playerId,
+      songTitle: "Doolin Dalton/Desperado",
+    }
+    socketRef.current?.send(JSON.stringify(message));
+  }
+
+  const handleQuestionTimerComplete = () => {
+    if (matchId == null) {
+      return;
+    }
+    console.log("timer has run out!");
+
+    setIsTimeout(true);
+
+    const message: TimeoutResponse = {
+      type: "timeout",
+      matchId: matchId,
+      playerId: playerId,
+    };
+    socketRef.current?.send(JSON.stringify(message));
+  };
 
   return (
     <>
@@ -129,6 +157,9 @@ export default function Game() {
           {error == 3 && (
             <p>opponent disconnected</p>
           ) }
+          {error == 0 && (
+            <p>Having trouble connecting to server</p>
+          ) }
           <p>There has been an error with your game</p>
         </div>
       )}
@@ -139,19 +170,38 @@ export default function Game() {
             <h2>Match Found!</h2>
             <p>You are playing against: ID: {matchData.opponentId}</p>
           </div>
-          {countdown != 0 && (
+          <Countdown start_time={10}>
+              <Countdown
+                key={turnNumber ?? 0}
+                start_time={20}
+                onComplete={handleQuestionTimerComplete}
+              />
             <div>
-              <h3>Question will arrive in: </h3>
-              <p>{countdown} seconds</p>
+              { isTimeout && isPlayersTurn() ? (
+                <div className="flex flex-col">
+                  <h3>You`ve run out of time!</h3>
+                </div>
+              ) : (
+                <div className="flex flex-col">
+                  {/* <h3>{question}</h3> */}
+                  <button
+                  className="disabled:text-gray-500"
+                    onClick={ () => SubmitAnswer() }
+                  disabled={ !isPlayersTurn() || error != null }
+                  >
+                    Submit
+                  </button>
+                  {answerList.map( (val, idx) => (
+                    <button
+                      key={idx}
+                    >
+                      {val}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-          {(question != "" && countdown == 0) && (
-            <div>
-              <h3>{question}</h3>
-              <input></input>
-              <button onClick={ () => console.log(`submitting`)}>submit answer</button>
-            </div>
-          )}
+          </Countdown>
         </>
       )}
 
