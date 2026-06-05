@@ -32,12 +32,30 @@ export type OpponentResponse = {
   status: "opponent_answer",
 }
 
+type Artist = {
+  name: string;
+  id: number;
+}
+
+export type Song = {
+  title: string;
+  artists: Artist[],
+  release_year: number,
+  id: number,
+}
+
+export type QueryResponse = {
+  status: "query",
+  hits: Song[],
+}
+
 export type MatchResponse = 
   PlayerResponse 
   | WaitingResponse 
   | ErrorResponse 
   | QuestionResponse
-  | OpponentResponse;
+  | OpponentResponse
+  | QueryResponse;
 
 export type ReadyMessage = {
   type: "ready",
@@ -49,7 +67,7 @@ export type AnswerResponse = {
   type: "answer",
   matchId: number,
   playerId: string,
-  songTitle: string,
+  songId: number,
 }
 
 export type TimeoutResponse = {
@@ -61,4 +79,10 @@ export type TimeoutResponse = {
 export type JoinMessage = {
   type: "join",
   playerId: string,
+}
+
+export type QueryMessage = {
+  type: "query",
+  playerId: string,
+  query_string: string,
 }

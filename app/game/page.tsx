@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { CreateSocket } from "../utils/api";
 import { getOrCreatePlayerId } from "../utils/storage";
-import { AnswerResponse, JoinMessage, MatchResponse, ReadyMessage, TimeoutResponse } from "../utils/types";
+import { AnswerResponse, JoinMessage, MatchResponse, QueryMessage, ReadyMessage, Song, TimeoutResponse } from "../utils/types";
+import { useDebounce } from "../utils/useDebounce";
 import Countdown from "./countdown";
 
 export default function Game() {
@@ -14,15 +15,32 @@ export default function Game() {
   const [matchId, setMatchId] = useState<number | null>(null);
   const [playerNumber, setPlayerNumber] = useState<number | null>(null);
   const [turnNumber, setTurnNumber] = useState<number | null>(null);
-  
-  const [question, setQuestion] = useState("");
   const [answerList, setAnswerList] = useState<string[]>([]);
   const [isTimeout, setIsTimeout] = useState(false);
   
+  const [answer, setAnswer] = useState("");
+  const debouncedAnswer = useDebounce(answer, 500);
+  const [answerOptions, setAnswerOptions] = useState<Song[]>([]);
+  
   const socketRef = useRef<WebSocket | null>(null);
   const readySentRef = useRef(false);
-
   const playerId = getOrCreatePlayerId();
+
+  useEffect(() => {
+    // don't send a query if the string is empty
+    if (!debouncedAnswer.trim()) return;
+
+    // ensure websocket open
+    if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) return;
+
+    const query: QueryMessage = {
+      type: "query",
+      playerId: playerId,
+      query_string: debouncedAnswer,
+    }
+
+    socketRef.current.send(JSON.stringify(query));
+  }, [debouncedAnswer, playerId]);
 
   useEffect(() => {
     if (matchData?.status !== "found") return;
@@ -43,6 +61,7 @@ export default function Game() {
     try {
       const data = JSON.parse(ev.data as string) as MatchResponse;
       setError(null);
+      console.log(data);
       if (data.status == "found") {
         setMatchData(data);
         setMatchId(data.matchId);
@@ -54,12 +73,17 @@ export default function Game() {
       } else if (data.status === "waiting") {
         setMatchData(data);
       } else if (data.status === "question") {
-        setQuestion(data.question);
         setAnswerList((prev_list) => [...prev_list, data.question]);
         setTurnNumber(data.turn);
+        setAnswerOptions([]);
+        setAnswer("");
       } else if (data.status === "error") {
         setError(data.code)
         setIsLoading(false);
+      } else if (data.status == "query") {
+        console.log("received query response");
+        console.log(data.hits);
+        setAnswerOptions(data.hits);
       }
     } catch (error) {
       console.error(error);
@@ -74,9 +98,10 @@ export default function Game() {
     setIsLoading(true);
     setMatchData(null);
     setError(null);
-    setQuestion("");
+    setAnswer("");
     setIsTimeout(false);
     setAnswerList([]);
+    setAnswerOptions([]);
 
     try {
       // create websocket
@@ -114,16 +139,17 @@ export default function Game() {
     }
   }
 
-  const SubmitAnswer = async () => {
-    if (matchId == null) {
+  const SubmitAnswer = async (option: Song) => {
+    if (matchId == null || option == null) {
       return;
     }
     const message: AnswerResponse = {
       type: "answer",
       matchId: matchId,
       playerId: playerId,
-      songTitle: "Doolin Dalton/Desperado",
+      songId: option.id,
     }
+    setAnswer("");
     socketRef.current?.send(JSON.stringify(message));
   }
 
@@ -183,14 +209,30 @@ export default function Game() {
                 </div>
               ) : (
                 <div className="flex flex-col">
-                  {/* <h3>{question}</h3> */}
-                  <button
+                  <input
+                   onChange={ (e) => setAnswer(e.target.value) }
+                   disabled={ !isPlayersTurn() || error != null }
+                  />
+                  {/* <button
                   className="disabled:text-gray-500"
                     onClick={ () => SubmitAnswer() }
                   disabled={ !isPlayersTurn() || error != null }
                   >
                     Submit
-                  </button>
+                  </button> */}
+                  {answerOptions.map( (option, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className="flex w-full items-center justify-between gap-4 text-left border border-black"
+                      onClick={ () => SubmitAnswer(option) }
+                    >
+                        <span className="shrink-0">{option.title}</span>
+                        <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-right">
+                          {option.artists.map((artist) => artist.name).join(", ")}
+                        </span>
+                    </button>
+                  ))}
                   {answerList.map( (val, idx) => (
                     <button
                       key={idx}
